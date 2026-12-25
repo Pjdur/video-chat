@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>LAN Video Chat</title>
+    <style>
+        body { font-family: sans-serif; text-align: center; background: #1e1e1e; color: #fff; }
+        .videos { display: flex; justify-content: center; gap: 20px; margin: 20px 0; flex-wrap: wrap; }
+        video { width: 45%; max-width: 500px; background: #000; border-radius: 8px; border: 2px solid #444; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 5px; }
+        button:disabled { background: #555; cursor: not-allowed; }
+    </style>
+</head>
+<body>
+    <h2>LAN Video Chat</h2>
+    <div class="videos">
+        <video id="localVideo" autoplay playsinline muted></video>
+        <video id="remoteVideo" autoplay playsinline></video>
+    </div>
+    <button id="callBtn">Start Call</button>
+
+    <script>
+        const localVideo = document.getElementById('localVideo');
+        const remoteVideo = document.getElementById('remoteVideo');
+        const callBtn = document.getElementById('callBtn');
+
+        // Connect to WebSocket on the same host serving this page
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const ws = new WebSocket(`${wsProtocol}//${window.location.host}`);
+
+        // Empty iceServers config works directly over LAN
+        const peerConnection = new RTCPeerConnection({ iceServers: [] });
+        let localStream;
+
+        // 1. Get local camera and microphone
+        async function initMedia() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                localVideo.srcObject = localStream;
+                localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+            } catch (err) {
+                alert('Could not access camera/mic: ' + err.message);
+            }
+        }
+        initMedia();
+
+        // 2. Display remote video when received
+        peerConnection.ontrack = (event) => {
+            remoteVideo.srcObject = event.streams[0];
+        };
+
+        // 3. Send ICE candidates to the other peer
+        peerConnection.onicecandidate = (event) => {
+            if (event.candidate) {
+                ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate }));
+            }
+        };
+
+        // 4. Handle incoming WebSocket signaling messages
+        ws.onmessage = async (event) => {
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'offer') {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+                const answer = await peerConnection.createAnswer();
+                await peerConnection.setLocalDescription(answer);
+                ws.send(JSON.stringify({ type: 'answer', answer }));
+                callBtn.disabled = true;
+            } else if (data.type === 'answer') {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+            } else if (data.type === 'candidate') {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+            }
+        };
+
+        // 5. Initiate call
+        callBtn.onclick = async () => {
+            callBtn.disabled = true;
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            ws.send(JSON.stringify({ type: 'offer', offer }));
+        };
+    </script>
+</body>
+</html>
