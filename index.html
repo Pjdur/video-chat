@@ -108,20 +108,34 @@
                 statusEl.textContent = 'WebSocket not connected yet.';
                 return;
             }
+        
             roomInput.value = normalized;
+        
+            // Don't close an active PeerConnection when re-joining the same room
+            if (currentRoom === normalized && peerConnection && peerConnection.signalingState !== 'closed') {
+                joinBtn.disabled = true;
+                statusEl.textContent = `Already in room ${currentRoom}.`;
+                return;
+            }
+        
             createPeerConnection();
             ws.send(JSON.stringify({ type: 'join', room: normalized }));
         }
+        
+        roomInput.addEventListener('input', () => {
+            const typed = roomInput.value.trim().toUpperCase();
+            joinBtn.disabled = Boolean(currentRoom && typed === currentRoom);
+        });
 
         createBtn.onclick = () => {
             const code = generateRoomCode();
             joinRoom(code);
         };
-
+        
         joinBtn.onclick = () => {
             joinRoom(roomInput.value);
         };
-
+        
         callBtn.onclick = async () => {
             if (!peerConnection) createPeerConnection();
             callBtn.disabled = true;
@@ -130,12 +144,13 @@
             await peerConnection.setLocalDescription(offer);
             ws.send(JSON.stringify({ type: 'offer', offer }));
         };
-
+        
         ws.onmessage = async (event) => {
             const data = JSON.parse(event.data);
 
             if (data.type === 'joined') {
                 currentRoom = data.room;
+                joinBtn.disabled = roomInput.value.trim().toUpperCase() === currentRoom;
                 callBtn.disabled = false;
                 statusEl.textContent = `Joined room ${currentRoom} (${data.peersInRoom}/2 connected). Share code: ${currentRoom}`;
             } else if (data.type === 'error') {

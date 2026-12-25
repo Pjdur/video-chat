@@ -70,23 +70,34 @@ wss.on('connection', (ws) => {
 
         if (data.type === 'join') {
             const roomCode = normalizeRoom(data.room);
-            if (!roomCode) {
-                ws.send(JSON.stringify({ type: 'error', message: 'Enter a valid room code.' }));
-                return;
-            }
-
-            leaveRoom(ws);
-
-            const members = rooms.get(roomCode) || new Set();
-            if (members.size >= 2 && !members.has(ws)) {
-                ws.send(JSON.stringify({ type: 'error', message: `Room ${roomCode} is full (2/2).` }));
-                return;
-            }
-
-            members.add(ws);
-            rooms.set(roomCode, members);
-            ws.roomCode = roomCode;
-
+                if (!roomCode) {
+                    ws.send(JSON.stringify({ type: 'error', message: 'Enter a valid room code.' }));
+                    return;
+                }
+        
+                // Already in this exact room: keep the existing peer connection intact
+                const currentMembers = rooms.get(roomCode);
+                if (ws.roomCode === roomCode && currentMembers && currentMembers.has(ws)) {
+                    ws.send(JSON.stringify({
+                        type: 'joined',
+                        room: roomCode,
+                        peersInRoom: currentMembers.size,
+                    }));
+                    return;
+                }
+        
+                leaveRoom(ws);
+        
+                const members = rooms.get(roomCode) || new Set();
+                if (members.size >= 2 && !members.has(ws)) {
+                    ws.send(JSON.stringify({ type: 'error', message: `Room ${roomCode} is full (2/2).` }));
+                    return;
+                }
+        
+                members.add(ws);
+                rooms.set(roomCode, members);
+                ws.roomCode = roomCode;
+        
             ws.send(JSON.stringify({
                 type: 'joined',
                 room: roomCode,
@@ -94,7 +105,7 @@ wss.on('connection', (ws) => {
             }));
             return;
         }
-
+        
         if (!ws.roomCode) return;
         const members = rooms.get(ws.roomCode);
         if (!members) return;
