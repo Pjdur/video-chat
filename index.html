@@ -11,6 +11,7 @@
         video { width: 45%; max-width: 500px; background: #000; border-radius: 8px; border: 2px solid #444; }
         button { padding: 10px 20px; font-size: 16px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 5px; }
         button.secondary { background: #2e7d32; }
+        button.ghost { background: #444; }
         button:disabled { background: #555; cursor: not-allowed; }
         #status { color: #bbb; margin-top: 8px; }
     </style>
@@ -22,6 +23,7 @@
         <button id="createBtn" class="secondary">Create Room</button>
         <input id="roomInput" type="text" placeholder="Room e.g. ROOM1" maxlength="16" />
         <button id="joinBtn">Join Room</button>
+        <button id="copyLinkBtn" class="ghost" disabled>Copy Link</button>
         <button id="callBtn" disabled>Start Call</button>
     </div>
     <div id="status">Create a room or enter a room code to join.</div>
@@ -35,6 +37,7 @@
         const createBtn = document.getElementById('createBtn');
         const roomInput = document.getElementById('roomInput');
         const joinBtn = document.getElementById('joinBtn');
+        const copyLinkBtn = document.getElementById('copyLinkBtn');
         const callBtn = document.getElementById('callBtn');
         const statusEl = document.getElementById('status');
         const localVideo = document.getElementById('localVideo');
@@ -47,6 +50,23 @@
         let peerConnection = null;
         let currentRoom = null;
         let pendingCandidates = [];
+        let pendingAutoJoinRoom = null;
+
+        function normalizeRoomCode(code) {
+            return (code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+        }
+
+        function getRoomShareUrl(roomCode) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('room', roomCode);
+            return url.toString();
+        }
+
+        function syncUrlRoom(roomCode) {
+            const url = new URL(window.location.href);
+            url.searchParams.set('room', roomCode);
+            history.replaceState(null, '', url.toString());
+        }
 
         function generateRoomCode(length = 6) {
             // Avoid easily confused characters like 0/O and 1/I
@@ -99,31 +119,34 @@
         }
 
         function joinRoom(roomCode) {
-            const normalized = roomCode.trim().toUpperCase();
+            const normalized = normalizeRoomCode(roomCode);
             if (!normalized) {
                 statusEl.textContent = 'Please enter a room code first.';
                 return;
             }
             if (ws.readyState !== WebSocket.OPEN) {
-                statusEl.textContent = 'WebSocket not connected yet.';
+                roomInput.value = normalized;
+                pendingAutoJoinRoom = normalized;
+                statusEl.textContent = `Connecting to join room ${normalized}...`;
                 return;
             }
-        
+
             roomInput.value = normalized;
-        
+
             // Don't close an active PeerConnection when re-joining the same room
             if (currentRoom === normalized && peerConnection && peerConnection.signalingState !== 'closed') {
                 joinBtn.disabled = true;
+                copyLinkBtn.disabled = false;
                 statusEl.textContent = `Already in room ${currentRoom}.`;
                 return;
             }
-        
+
             createPeerConnection();
             ws.send(JSON.stringify({ type: 'join', room: normalized }));
         }
-        
+
         roomInput.addEventListener('input', () => {
-            const typed = roomInput.value.trim().toUpperCase();
+            const typed = normalizeRoomCode(roomInput.value);
             joinBtn.disabled = Boolean(currentRoom && typed === currentRoom);
         });
 
@@ -131,11 +154,22 @@
             const code = generateRoomCode();
             joinRoom(code);
         };
-        
+
         joinBtn.onclick = () => {
             joinRoom(roomInput.value);
         };
-        
+
+        copyLinkBtn.onclick = async () => {
+            if (!currentRoom) return;
+            const shareUrl = getRoomShareUrl(currentRoom);
+            try {
+                await navigator.clipboard.writeText(shareUrl);
+                statusEl.textContent = `Copied link: ${shareUrl}`;
+            } catch {
+                statusEl.textContent = `Share link: ${shareUrl}`;
+            }
+        };
+
         callBtn.onclick = async () => {
             if (!peerConnection) createPeerConnection();
             callBtn.disabled = true;
@@ -144,13 +178,24 @@
             await peerConnection.setLocalDescription(offer);
             ws.send(JSON.stringify({ type: 'offer', offer }));
         };
-        
+
+        ws.onopen = () => {
+            if (pendingAutoJoinRoom) {
+                const room = pendingAutoJoinRoom;
+                pendingAutoJoinRoom = null;
+                joinRoom(room);
+            }
+        };
+
         ws.onmessage = async (event) => {
             const data = JSON.parse(event.data);
 
             if (data.type === 'joined') {
                 currentRoom = data.room;
-                joinBtn.disabled = roomInput.value.trim().toUpperCase() === currentRoom;
+                roomInput.value = currentRoom;
+                syncUrlRoom(currentRoom);
+                joinBtn.disabled = normalizeRoomCode(roomInput.value) === currentRoom;
+                copyLinkBtn.disabled = false;
                 callBtn.disabled = false;
                 statusEl.textContent = `Joined room ${currentRoom} (${data.peersInRoom}/2 connected). Share code: ${currentRoom}`;
             } else if (data.type === 'error') {
@@ -180,6 +225,12 @@
                 }
             }
         };
+
+        const initialRoom = normalizeRoomCode(new URLSearchParams(window.location.search).get('room'));
+        if (initialRoom) {
+            roomInput.value = initialRoom;
+            pendingAutoJoinRoom = initialRoom;
+        }
 
         initMedia();
     </script>
